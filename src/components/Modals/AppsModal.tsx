@@ -50,7 +50,7 @@ const APPS = [
   },
   {
     icon: 'apps/aihub.png',
-    color: '#6a5cff',
+    color: '#1f63e0',
     name: 'AI Hub',
     about: '분야별로 정리한 AI 도구를 검색하고 비교하는 AI 도구 모음',
     url: 'https://eunyool10.github.io/AI-Hub-By-EunYool/',
