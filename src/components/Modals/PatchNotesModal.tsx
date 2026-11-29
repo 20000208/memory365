@@ -9,6 +9,14 @@ interface Props {
 
 const PATCH_NOTES: { version: string; title: string; items: [string, string][] }[] = [
   {
+    version: '3.40.4',
+    title: '링크 미리보기',
+    items: [
+      ['🖼️ 링크 공유', '카카오톡이나 디스코드에 과일 아케이드 링크를 보내면 과일 가게 그림과 소개가 함께 나와요.'],
+      ['👆 아래쪽 링크', '패치노트 · 크레딧 · 의견 보내기 같은 아래쪽 링크를 손가락으로 누르기 쉽게 넓혔어요.'],
+    ],
+  },
+  {
     version: '3.40.3',
     title: '다른 앱 목록 정리',
     items: [

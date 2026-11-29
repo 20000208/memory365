@@ -38,8 +38,8 @@ const KINDS: [Kind, string][] = [
   ['party', KIND_LABEL.party],
 ];
 
-/** Plain text links along the bottom of the lobby */
-const FOOTER_LINK = 'underline-offset-4 hover:text-ink hover:underline';
+/** Plain text links along the bottom of the lobby, each 44px tall so a thumb can hit it */
+const FOOTER_LINK = 'min-h-11 px-1 underline-offset-4 hover:text-ink hover:underline';
 
 /** What's in the lobby's crate, with a slight lean each; the grapes only fit on the wide phone crate */
 const CRATE_FRUIT: [string, number][] = [
@@ -171,7 +171,7 @@ export const Lobby: React.FC<LobbyProps> = ({ player, streak, stats, history, da
         <RecentPlays history={history} onOpenRecords={() => onOpen('records')} onPlay={(g) => onPlay(g)} />
       </section>
 
-      <footer className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pb-2 text-sm font-semibold text-ink-3">
+      <footer className="flex flex-wrap items-center justify-center gap-x-4 pb-2 text-sm font-semibold text-ink-3">
         <button type="button" className={FOOTER_LINK} onClick={() => onOpen('patch')}>
           패치노트
         </button>

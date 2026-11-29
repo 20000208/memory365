@@ -1,6 +1,6 @@
 import { GameSettings, GameType, ScreenType } from './types';
 
-export const APP_VERSION = '3.40.3';
+export const APP_VERSION = '3.40.4';
 
 export const DEFAULT_SETTINGS: GameSettings = {
   theme: 'light',
