@@ -253,7 +253,13 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
     const picked = pool.slice(0, s.rounds);
     const stand = Array.from({ length: s.players }, () => ({ wins: 0, total: 0, best: 0 }));
     game.current = { setup: s, round: 0, turn: 0, prompts: picked, entries: [[]], standings: stand, started: Date.now() };
+    // Keep the FREE page before leaving it, and don't show it behind the first word
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current);
+      saveNow();
+    }
     freeCanvas.current = null;
+    studio.current?.reset();
     setPrompts(picked);
     setRound(0);
     setTurn(0);

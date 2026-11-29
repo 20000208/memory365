@@ -9,6 +9,14 @@ interface Props {
 
 const PATCH_NOTES: { version: string; title: string; items: [string, string][] }[] = [
   {
+    version: '3.41.1',
+    title: '그리기 다듬기',
+    items: [
+      ['🌈 그라데이션 붓', '빠르게 그을 때 색이 바뀌는 곳마다 동글동글 마디가 보이던 것을 고쳤어요. 이제 색이 매끄럽게 이어져요.'],
+      ['🎨 모드 바꾸기', 'FREE에서 다른 모드로 바꾸면 FREE 그림이 첫 제시어 화면 뒤에 비쳐 보이던 것을 고쳤어요. FREE 그림은 그대로 남아 있어요.'],
+    ],
+  },
+  {
     version: '3.41.0',
     title: '과일 그리기 모드와 새 그림 도구',
     items: [

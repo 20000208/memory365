@@ -274,13 +274,28 @@ function drawStrokeOnce(ctx: CanvasRenderingContext2D, op: StrokeOp) {
       });
       return;
     case 'gradient':
+      // Short steps, each in its own colour: with long pieces the round ends showed as beads
       ctx.lineWidth = w;
       eachPiece(p, (x0, y0, cx, cy, x1, y1, _i, dist) => {
-        ctx.strokeStyle = gradientColor(op, dist);
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.quadraticCurveTo(cx, cy, x1, y1);
-        ctx.stroke();
+        const len = (Math.hypot(cx - x0, cy - y0) + Math.hypot(x1 - cx, y1 - cy) + Math.hypot(x1 - x0, y1 - y0)) / 2;
+        const n = Math.max(1, Math.ceil(len / 1.5));
+        let px = x0;
+        let py = y0;
+        let d = dist;
+        for (let k = 1; k <= n; k++) {
+          const t = k / n;
+          const u = 1 - t;
+          const qx = u * u * x0 + 2 * u * t * cx + t * t * x1;
+          const qy = u * u * y0 + 2 * u * t * cy + t * t * y1;
+          ctx.strokeStyle = gradientColor(op, d);
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(qx === px && qy === py ? qx + 0.01 : qx, qy);
+          ctx.stroke();
+          d += Math.hypot(qx - px, qy - py);
+          px = qx;
+          py = qy;
+        }
       });
       return;
     case 'spray': {
