@@ -134,13 +134,12 @@ export const Lobby: React.FC<LobbyProps> = ({ player, streak, stats, history, da
       </section>
 
       <section aria-labelledby="games-title">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <h2 id="games-title" className="flex items-baseline gap-2 font-display text-[1.7rem] leading-none">
-            게임 진열대
-            <span className="hand text-base text-ink-3">골라 담아 보세요</span>
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-line">
+          <h2 id="games-title" className="pb-2 font-display text-[1.6rem] leading-none">
+            게임
           </h2>
           {/* Filter by kind, so a long list stays easy to scan */}
-          <div role="tablist" aria-label="게임 종류" className="well grid w-full grid-cols-4 gap-1 p-1 sm:flex sm:w-auto">
+          <div role="tablist" aria-label="게임 종류" className="-mb-px flex gap-4">
             {KINDS.map(([k, label]) => {
               const count = GAME_ORDER.filter((g) => k === 'all' || GAMES[g].kind === k).length;
               const on = kind === k;
@@ -151,15 +150,15 @@ export const Lobby: React.FC<LobbyProps> = ({ player, streak, stats, history, da
                   role="tab"
                   aria-selected={on}
                   onClick={() => setKind(k)}
-                  className={`flex h-8 shrink-0 items-center justify-center gap-1 rounded-[0.55rem] px-1 text-[13px] font-bold transition-colors sm:px-3.5 sm:text-sm ${on ? 'bg-surface text-ink shadow-hard-sm' : 'text-ink-2 hover:text-ink'}`}
+                  className={`flex h-10 shrink-0 items-center gap-1 border-b-2 text-sm font-bold transition-colors ${on ? 'border-ink text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}
                 >
-                  {label} <span className={`tabular-nums ${on ? 'opacity-70' : 'text-ink-3'}`}>{count}</span>
+                  {label} <span className="tabular-nums font-semibold text-ink-3">{count}</span>
                 </button>
               );
             })}
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-3">
           {shown.map((g) => (
             <GameCard key={g} meta={GAMES[g]} best={stats[bestKey(g)]} plays={stats[playsKey(g)]} recent={g === lastGame} onPlay={() => onPlay(g)} />
           ))}

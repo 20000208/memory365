@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Eraser, Minus, PaintBucket, Pencil, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Download, FilePlus2, Minus, Pencil, Plus, RotateCcw, Wallpaper } from 'lucide-react';
 import { GameResult, GameReward, GameSettings } from '../../types';
 import { GAMES } from '../../constants';
 import { playSound } from '../../utils/audio';
@@ -14,69 +14,34 @@ import { ResultCard } from '../game/ResultCard';
 import { Segmented } from '../ui/Segmented';
 import { Emoji } from '../ui/Emoji';
 import { GRID, Pixels, compare } from './similarity';
+import { DrawMode, MODES, MODE_ORDER } from './modes';
+import { Studio, StudioHandle, StudioStatus } from './Studio';
+import { Bg, DEFAULT_BG } from './paint';
+import { loadFree, saveFree } from './freeStore';
 
-/** Drawing canvas size in px (the same on every screen, so scores don't depend on the device) */
-const SIZE = 480;
-const PROMPTS: [string, string][] = [
-  ['🍎', '사과'],
-  ['🍌', '바나나'],
-  ['🍓', '딸기'],
-  ['🍉', '수박'],
-  ['🍊', '귤'],
-  ['🍋', '레몬'],
-  ['🍇', '포도'],
-  ['🍑', '복숭아'],
-  ['🍒', '체리'],
-  ['🍍', '파인애플'],
-  ['🥝', '키위'],
-  ['🥭', '망고'],
-  ['🍐', '배'],
-  ['🫐', '블루베리'],
-  ['🥥', '코코넛'],
-  ['🍈', '멜론'],
-];
 const PLAYER_ICONS = ['🍓', '🍊', '🍋', '🍏', '🫐', '🍇'];
-const COLORS: [string, string][] = [
-  ['#e63946', '빨강'],
-  ['#ff8c1a', '주황'],
-  ['#ffd23f', '노랑'],
-  ['#8ac926', '연두'],
-  ['#2a9d4b', '초록'],
-  ['#8d5a3b', '갈색'],
-  ['#ff8fab', '분홍'],
-  ['#8e44ad', '보라'],
-  ['#3a86ff', '파랑'],
-  ['#3a2c22', '검정'],
-];
-const BRUSHES = [6, 14, 26];
 const MAX_PLAYERS = 6;
 const SETUP_KEY = 'fruit_arcade_draw_setup';
 
 interface Setup {
+  mode: DrawMode;
   players: number;
-  seconds: number;
   rounds: number;
-  /** Show the fruit's picture while drawing */
-  hint: boolean;
 }
-const DEFAULT_SETUP: Setup = { players: 2, seconds: 30, rounds: 3, hint: true };
+const DEFAULT_SETUP: Setup = { mode: 'mid', players: 2, rounds: 3 };
 
 function loadSetup(): Setup {
   try {
     const s = { ...DEFAULT_SETUP, ...JSON.parse(localStorage.getItem(SETUP_KEY) || '{}') };
     return {
+      mode: MODE_ORDER.includes(s.mode) ? s.mode : 'mid',
       players: Math.max(1, Math.min(MAX_PLAYERS, Math.round(Number(s.players)) || 2)),
-      seconds: [15, 30, 60].includes(s.seconds) ? s.seconds : 30,
       rounds: [3, 5].includes(s.rounds) ? s.rounds : 3,
-      hint: s.hint !== false,
     };
   } catch {
     return DEFAULT_SETUP;
   }
 }
-
-type Tool = 'pen' | 'fill' | 'eraser';
-type Op = { kind: 'stroke'; color: string; size: number; erase: boolean; pts: number[] } | { kind: 'fill'; color: string; x: number; y: number };
 
 interface Entry {
   player: number;
@@ -154,75 +119,9 @@ function referenceOf(emoji: string): Promise<Pixels | null> {
   return p;
 }
 
-// ───────── drawing ─────────
-
-const hexRgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-
-/** Paint bucket: fills the touching area of the same colour (empty paper counts as one colour) */
-function floodFill(ctx: CanvasRenderingContext2D, sx: number, sy: number, color: string) {
-  const img = ctx.getImageData(0, 0, SIZE, SIZE);
-  const d = img.data;
-  const at = (x: number, y: number) => (y * SIZE + x) * 4;
-  const s = at(sx, sy);
-  const empty = d[s + 3] < 128;
-  const [tr, tg, tb] = [d[s], d[s + 1], d[s + 2]];
-  const [r, g, b] = hexRgb(color);
-  if (!empty && Math.abs(tr - r) + Math.abs(tg - g) + Math.abs(tb - b) < 30) return;
-  const same = (i: number) => (empty ? d[i + 3] < 128 : d[i + 3] >= 128 && Math.abs(d[i] - tr) + Math.abs(d[i + 1] - tg) + Math.abs(d[i + 2] - tb) < 60);
-  const seen = new Uint8Array(SIZE * SIZE);
-  const stack = [sx, sy];
-  while (stack.length) {
-    const y = stack.pop()!;
-    let x = stack.pop()!;
-    while (x > 0 && !seen[y * SIZE + x - 1] && same(at(x - 1, y))) x--;
-    let up = false;
-    let down = false;
-    for (; x < SIZE && !seen[y * SIZE + x] && same(at(x, y)); x++) {
-      const i = at(x, y);
-      seen[y * SIZE + x] = 1;
-      d[i] = r;
-      d[i + 1] = g;
-      d[i + 2] = b;
-      d[i + 3] = 255;
-      if (y > 0) {
-        const open = !seen[(y - 1) * SIZE + x] && same(at(x, y - 1));
-        if (open && !up) stack.push(x, y - 1);
-        up = open;
-      }
-      if (y < SIZE - 1) {
-        const open = !seen[(y + 1) * SIZE + x] && same(at(x, y + 1));
-        if (open && !down) stack.push(x, y + 1);
-        down = open;
-      }
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-}
-
-function drawOp(ctx: CanvasRenderingContext2D, op: Op) {
-  if (op.kind === 'fill') {
-    floodFill(ctx, op.x, op.y, op.color);
-    return;
-  }
-  ctx.save();
-  ctx.globalCompositeOperation = op.erase ? 'destination-out' : 'source-over';
-  ctx.strokeStyle = op.color;
-  ctx.fillStyle = op.color;
-  ctx.lineWidth = op.size;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const p = op.pts;
-  if (p.length === 2) {
-    ctx.beginPath();
-    ctx.arc(p[0], p[1], op.size / 2, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.beginPath();
-    ctx.moveTo(p[0], p[1]);
-    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
-    ctx.stroke();
-  }
-  ctx.restore();
+function fileStamp(d = new Date()) {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
 }
 
 interface Props {
@@ -249,27 +148,28 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
   const [entries, setEntries] = useState<Entry[][]>([]);
   const [standings, setStandings] = useState<Standing[]>([]);
   const [left, setLeft] = useState(0);
-  const [tool, setTool] = useState<Tool>('pen');
-  const [color, setColor] = useState(COLORS[0][0]);
-  const [brush, setBrush] = useState(1);
-  const [canUndo, setCanUndo] = useState(false);
   const [reward, setReward] = useState<GameReward | null>(null);
   const [final, setFinal] = useState<{ order: number[]; best: number; seconds: number } | null>(null);
+  const [status, setStatus] = useState<StudioStatus>({ tool: '펜', zoom: 100 });
+  const [elapsed, setElapsed] = useState(0);
+  const [askNew, setAskNew] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   // The round in play, for timers and pointer handlers
   const game = useRef({ setup, round: 0, turn: 0, prompts: [] as [string, string][], entries: [] as Entry[][], standings: [] as Standing[], started: 0 });
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const opsRef = useRef<Op[]>([]);
-  const strokeRef = useRef<Op | null>(null);
+  const studio = useRef<StudioHandle | null>(null);
   const leftRef = useRef(0);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
-  const isPausedRef = useRef(isPaused);
-  isPausedRef.current = isPaused;
   const live = useRef({ onUnlockAchieve, onGameComplete, settings });
   live.current = { onUnlockAchieve, onGameComplete, settings };
   const gameStateRef = useRef(gameState);
   gameStateRef.current = gameState;
+
+  const mode = MODES[gameState === 'IDLE' ? setup.mode : game.current.setup.mode];
+  const free = mode.id === 'free';
+  const freeRef = useRef(free);
+  freeRef.current = free && gameState === 'PLAYING';
 
   const changeSetup = (next: Setup) => {
     setSetup(next);
@@ -284,10 +184,68 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
     onRoundChange(gameState === 'PLAYING');
   }, [gameState, onRoundChange]);
 
+  // ───────── FREE: the page is kept on this device ─────────
+
+  const saveTimer = useRef(0);
+  const freeCanvas = useRef<HTMLCanvasElement | null>(null);
+  const lastBg = useRef<Bg>(DEFAULT_BG);
+  const saveNow = () => {
+    saveTimer.current = 0;
+    const c = freeCanvas.current;
+    if (!c) return;
+    const bg = studio.current?.bg() ?? lastBg.current;
+    lastBg.current = bg;
+    c.toBlob((b) => b && saveFree({ image: b, bg }), 'image/png');
+  };
+  const onEdit = useCallback(() => {
+    if (!freeRef.current) return;
+    lastBg.current = studio.current?.bg() ?? lastBg.current;
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(saveNow, 800);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(
+    () => () => {
+      if (saveTimer.current) {
+        window.clearTimeout(saveTimer.current);
+        saveNow();
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const startFree = (s: Setup) => {
+    game.current = { setup: s, round: 0, turn: 0, prompts: [], entries: [], standings: [], started: Date.now() };
+    setPrompts([]);
+    setReward(null);
+    setFinal(null);
+    setElapsed(0);
+    setPhase('draw');
+    setGameState('PLAYING');
+    playSound('click', settings);
+    requestAnimationFrame(async () => {
+      const st = studio.current;
+      if (!st) return;
+      st.reset();
+      freeCanvas.current = st.canvas();
+      const kept = await loadFree();
+      if (kept) {
+        lastBg.current = kept.bg;
+        st.setBg(kept.bg);
+        await st.load(kept.image);
+      }
+    });
+  };
+
   const handleStartGame = () => {
     const s = setup;
+    if (s.mode === 'free') {
+      startFree(s);
+      return;
+    }
     const rand = seededRandom(randomSeed());
-    const pool = [...PROMPTS];
+    const pool = [...MODES[s.mode].pool];
     for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(rand() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -295,6 +253,7 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
     const picked = pool.slice(0, s.rounds);
     const stand = Array.from({ length: s.players }, () => ({ wins: 0, total: 0, best: 0 }));
     game.current = { setup: s, round: 0, turn: 0, prompts: picked, entries: [[]], standings: stand, started: Date.now() };
+    freeCanvas.current = null;
     setPrompts(picked);
     setRound(0);
     setTurn(0);
@@ -315,33 +274,21 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const redraw = () => {
-    const ctx = canvasRef.current?.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    ctx.clearRect(0, 0, SIZE, SIZE);
-    for (const op of opsRef.current) drawOp(ctx, op);
-  };
-
   const beginDrawing = () => {
-    opsRef.current = [];
-    strokeRef.current = null;
-    setCanUndo(false);
-    setTool('pen');
-    leftRef.current = game.current.setup.seconds;
+    studio.current?.reset();
+    leftRef.current = game.current.setup.mode === 'free' ? 0 : MODES[game.current.setup.mode].seconds;
     setLeft(leftRef.current);
     setPhase('draw');
     playSound('click', settings);
-    requestAnimationFrame(redraw);
   };
 
   /** Done (or out of time): score the drawing, then the next player or the round's results */
   const finishDrawing = async () => {
-    if (phaseRef.current !== 'draw') return;
-    strokeRef.current = null;
+    if (phaseRef.current !== 'draw' || game.current.setup.mode === 'free') return;
     setPhase('scoring');
     phaseRef.current = 'scoring';
     const g = game.current;
-    const canvas = canvasRef.current!;
+    const canvas = studio.current!.canvas()!;
     const box = boxOf(canvas);
     const ref = await referenceOf(g.prompts[g.round][0]);
     const sync = box && ref ? compare(normalize(canvas, box), ref).sync : 0;
@@ -351,12 +298,11 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
     const t = thumb.getContext('2d')!;
     t.fillStyle = '#ffffff';
     t.fillRect(0, 0, 200, 200);
+    t.imageSmoothingQuality = 'high';
     t.drawImage(canvas, 0, 0, 200, 200);
     const entry = { player: g.turn, image: thumb.toDataURL('image/png'), sync };
     // The next player must not see it
-    opsRef.current = [];
-    setCanUndo(false);
-    redraw();
+    studio.current?.reset();
     g.entries = g.entries.map((r, i) => (i === g.round ? [...r, entry] : r));
     setEntries(g.entries);
     if (sync >= 70) live.current.onUnlockAchieve('draw_70');
@@ -413,7 +359,7 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
 
   // The drawing clock (stops while paused)
   useEffect(() => {
-    if (phase !== 'draw' || isPaused) return;
+    if (phase !== 'draw' || isPaused || free) return;
     let raf = 0;
     let last = performance.now();
     const loop = (time: number) => {
@@ -429,93 +375,44 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [phase, isPaused]);
+  }, [phase, isPaused, free]);
 
-  // ───────── pointer drawing ─────────
+  // FREE: how long you've been drawing
+  useEffect(() => {
+    if (!free || gameState !== 'PLAYING' || isPaused) return;
+    const id = window.setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [free, gameState, isPaused]);
 
-  const toCanvas = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return [Math.round(((e.clientX - r.left) * SIZE) / r.width), Math.round(((e.clientY - r.top) * SIZE) / r.height)];
+  const savePicture = async () => {
+    const blob = await studio.current?.exportPng();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `과일그림-${fileStamp()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    playSound('click', settings);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1800);
   };
 
-  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!e.isPrimary || phaseRef.current !== 'draw' || isPausedRef.current) return;
-    const ctx = e.currentTarget.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    const [x, y] = toCanvas(e);
-    if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return;
-    if (tool === 'fill') {
-      const op: Op = { kind: 'fill', color, x, y };
-      drawOp(ctx, op);
-      opsRef.current.push(op);
-      setCanUndo(true);
-      playSound('drop', settings);
-      return;
-    }
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    const op: Op = { kind: 'stroke', color, size: BRUSHES[brush] * (tool === 'eraser' ? 1.6 : 1), erase: tool === 'eraser', pts: [x, y] };
-    strokeRef.current = op;
-    drawOp(ctx, op);
-  };
-
-  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const op = strokeRef.current;
-    if (!e.isPrimary || !op || op.kind !== 'stroke') return;
-    const ctx = e.currentTarget.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    const [x, y] = toCanvas(e);
-    const n = op.pts.length;
-    if (Math.abs(x - op.pts[n - 2]) + Math.abs(y - op.pts[n - 1]) < 2) return;
-    ctx.save();
-    ctx.globalCompositeOperation = op.erase ? 'destination-out' : 'source-over';
-    ctx.strokeStyle = op.color;
-    ctx.lineWidth = op.size;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(op.pts[n - 2], op.pts[n - 1]);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-    ctx.restore();
-    op.pts.push(x, y);
-  };
-
-  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!e.isPrimary || !strokeRef.current) return;
-    opsRef.current.push(strokeRef.current);
-    strokeRef.current = null;
-    setCanUndo(true);
-  };
-
-  const undo = () => {
-    if (phaseRef.current !== 'draw' || !opsRef.current.length) return;
-    opsRef.current.pop();
-    setCanUndo(opsRef.current.length > 0);
-    redraw();
-  };
-  const clearAll = () => {
-    if (phaseRef.current !== 'draw' || !opsRef.current.length) return;
-    opsRef.current = [];
-    setCanUndo(false);
-    redraw();
+  const newPage = () => {
+    setAskNew(false);
+    studio.current?.reset();
+    saveFree(null);
+    setElapsed(0);
     playSound('drop', settings);
   };
 
-  // Keys: Space / Enter start from the start card; Ctrl+Z undoes a line
-  const keyRef = useRef({ start: handleStartGame, undo });
-  keyRef.current = { start: handleStartGame, undo };
+  // Keys: Space / Enter start from the start card
+  const keyRef = useRef({ start: handleStartGame });
+  keyRef.current = { start: handleStartGame };
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
-      if (isPausedRef.current) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        keyRef.current.undo();
-        return;
-      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (gameStateRef.current === 'IDLE' && (e.code === 'Space' || e.code === 'Enter') && !(e.target as HTMLElement | null)?.closest?.('button')) {
         e.preventDefault();
@@ -532,144 +429,124 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
   const roundEntries = entries[round] ?? [];
   const roundTop = Math.max(0, ...roundEntries.map((e) => e.sync));
   const bestSoFar = Math.max(0, ...standings.map((s) => s.best));
-  const seconds = game.current.setup.seconds;
+  const seconds = mode.seconds || 1;
+  const drawing = gameState === 'PLAYING' && phase === 'draw' && !isPaused && !askNew;
 
   return (
     <>
       <GameFrame
         hud={
-          <Hud>
-            <HudStat label="라운드" value={gameState === 'IDLE' ? '–' : `${round + 1}/${game.current.setup.rounds}`} />
-            <HudStat label="차례" value={gameState === 'PLAYING' ? playerName(turn) : '–'} />
-            <HudStat label="남은 시간" value={phase === 'draw' ? `${Math.ceil(left)}초` : '–'} tone={phase === 'draw' && left <= 5 ? 'warn' : 'default'} />
-            <HudStat label="최고 싱크율" value={`${Math.max(best, bestSoFar)}%`} tone={bestSoFar > best && best > 0 ? 'hot' : 'default'} />
-          </Hud>
+          free && gameState !== 'IDLE' ? (
+            <Hud>
+              <HudStat label="모드" value="FREE" />
+              <HudStat label="도구" value={status.tool} />
+              <HudStat label="확대" value={`${status.zoom}%`} />
+              <HudStat label="그린 시간" value={formatTime(elapsed)} />
+            </Hud>
+          ) : (
+            <Hud>
+              <HudStat label="라운드" value={gameState === 'IDLE' ? '–' : `${round + 1}/${game.current.setup.rounds}`} />
+              <HudStat label="차례" value={gameState === 'PLAYING' ? playerName(turn) : '–'} />
+              <HudStat label="남은 시간" value={phase === 'draw' && gameState === 'PLAYING' ? `${Math.ceil(left)}초` : '–'} tone={phase === 'draw' && gameState === 'PLAYING' && left <= 5 ? 'warn' : 'default'} />
+              <HudStat label="최고 싱크율" value={`${Math.max(best, bestSoFar)}%`} tone={bestSoFar > best && best > 0 ? 'hot' : 'default'} />
+            </Hud>
+          )
         }
         board={
           <div className="board-fit w-full" style={{ maxWidth: 'calc((100dvh - var(--board-offset)) * 0.7333)' }}>
             <div className="@container relative aspect-[440/600] w-full select-none overflow-clip rounded-[28px] border border-line bg-grape-soft shadow-pop">
-              {/* Prompt and time */}
-              <div className="absolute inset-x-[4%] top-[2.5%] flex h-[7%] items-center gap-[2cqw]">
-                <span className="chip h-full min-w-0 flex-1 justify-center gap-[1.5cqw] bg-surface px-[3cqw] font-display text-[4.6cqw]">
-                  {gameState === 'PLAYING' && prompt ? (
-                    <>
-                      <span className="text-[3.2cqw] font-bold text-ink-3">제시어</span>
-                      {setup.hint && (
-                        <span className="text-[6cqw] leading-none">
-                          <Emoji e={prompt[0]} />
-                        </span>
+              {/* Prompt (or the FREE page's own buttons) */}
+              <div className="absolute inset-x-[4%] top-[2.5%] flex h-[7%] items-center gap-[1.5cqw]">
+                {free && gameState !== 'IDLE' ? (
+                  <>
+                    <span className="chip h-full min-w-0 flex-1 justify-center bg-surface px-[3cqw] font-display text-[4.4cqw]">
+                      <span className="truncate">자유 그리기</span>
+                    </span>
+                    <button type="button" onClick={() => studio.current?.openSheet('bg')} disabled={!drawing} className="btn h-full shrink-0 gap-[1cqw] rounded-[2.5cqw] px-[2.5cqw] text-[3.4cqw]">
+                      <Wallpaper className="h-[4.2cqw] w-[4.2cqw]" strokeWidth={2.4} /> 배경
+                    </button>
+                    <button type="button" onClick={() => setAskNew(true)} disabled={!drawing} aria-label="새 그림" title="새 그림" className="btn h-full w-[9.5cqw] shrink-0 rounded-[2.5cqw] px-0">
+                      <FilePlus2 className="h-[4.4cqw] w-[4.4cqw]" strokeWidth={2.4} />
+                    </button>
+                    <button type="button" onClick={savePicture} disabled={gameState !== 'PLAYING'} className="btn btn-grape h-full shrink-0 gap-[1cqw] rounded-[2.5cqw] px-[2.5cqw] text-[3.4cqw]">
+                      {saved ? <Check className="h-[4.2cqw] w-[4.2cqw]" strokeWidth={3} /> : <Download className="h-[4.2cqw] w-[4.2cqw]" strokeWidth={2.6} />}
+                      {saved ? '저장함' : '저장'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="chip h-full min-w-0 flex-1 justify-center gap-[1.5cqw] bg-surface px-[3cqw] font-display text-[4.6cqw]">
+                      {gameState === 'PLAYING' && prompt ? (
+                        <>
+                          <span className="text-[3.2cqw] font-bold text-ink-3">제시어</span>
+                          {mode.show === 'always' && (
+                            <span className="text-[6cqw] leading-none">
+                              <Emoji e={prompt[0]} />
+                            </span>
+                          )}
+                          <span className="truncate">{prompt[1]}</span>
+                        </>
+                      ) : (
+                        '🎨 과일 그리기'
                       )}
-                      <span className="truncate">{prompt[1]}</span>
-                    </>
-                  ) : (
-                    '🎨 과일 그리기'
-                  )}
-                </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => finishRef.current()}
+                      disabled={phase !== 'draw' || gameState !== 'PLAYING'}
+                      className="btn btn-grape h-full shrink-0 gap-[0.8cqw] rounded-[2.5cqw] px-[3cqw] text-[3.8cqw]"
+                    >
+                      <Check className="h-[4.4cqw] w-[4.4cqw]" strokeWidth={3} /> 완성!
+                    </button>
+                  </>
+                )}
               </div>
-              <div className="absolute inset-x-[4%] top-[10.5%] h-[1.2%] overflow-hidden rounded-full bg-surface/70">
-                <span
-                  className={`block h-full ${left <= 5 ? 'bg-berry' : 'bg-grape'}`}
-                  style={{ width: phase === 'draw' ? `${(left / seconds) * 100}%` : '0%' }}
-                />
-              </div>
+              {!free && (
+                <div className="absolute inset-x-[4%] top-[10.5%] h-[1.2%] overflow-hidden rounded-full bg-surface/70">
+                  <span className={`block h-full ${left <= 5 ? 'bg-berry' : 'bg-grape'}`} style={{ width: phase === 'draw' && gameState === 'PLAYING' ? `${(left / seconds) * 100}%` : '0%' }} />
+                </div>
+              )}
 
-              {/* Paper */}
-              <canvas
-                ref={canvasRef}
-                width={SIZE}
-                height={SIZE}
-                aria-label="그림판"
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onPointerCancel={onPointerUp}
-                onContextMenu={(e) => e.preventDefault()}
-                className={`absolute left-[5%] top-[13.5%] aspect-square w-[90%] touch-none rounded-[4cqw] border border-line bg-white ${
-                  tool === 'fill' ? 'cursor-cell' : 'cursor-crosshair'
-                }`}
-              />
+              <Studio ref={studio} enabled={drawing} free={free} settings={settings} onEdit={onEdit} onStatus={setStatus} />
 
-              {/* Tools */}
-              <div className="absolute inset-x-[4%] top-[81%] flex h-[7%] items-center justify-between gap-[1cqw]" role="group" aria-label="색">
-                {COLORS.map(([c, name]) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => {
-                      setColor(c);
-                      if (tool === 'eraser') setTool('pen');
-                    }}
-                    aria-label={name}
-                    aria-pressed={color === c}
-                    className={`aspect-square h-[78%] rounded-full border border-line transition-transform ${color === c && tool !== 'eraser' ? 'scale-125 ring-2 ring-ink ring-offset-1' : ''}`}
-                    style={{ background: c }}
-                  />
-                ))}
-              </div>
-              <div className="absolute inset-x-[4%] top-[89.5%] flex h-[8%] items-center gap-[1cqw]">
-                {(
-                  [
-                    ['pen', Pencil, '펜'],
-                    ['fill', PaintBucket, '채우기'],
-                    ['eraser', Eraser, '지우개'],
-                  ] as [Tool, typeof Pencil, string][]
-                ).map(([t, Icon, label]) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTool(t)}
-                    aria-pressed={tool === t}
-                    aria-label={label}
-                    className={`grid h-full w-[9.5cqw] shrink-0 place-items-center rounded-[2.5cqw] border border-line ${tool === t ? 'bg-grape text-white' : 'bg-surface'}`}
-                  >
-                    <Icon className="h-[4.6cqw] w-[4.6cqw]" strokeWidth={2.5} />
-                  </button>
-                ))}
-                <span className="flex h-full shrink-0 items-center rounded-[2.5cqw] border border-line bg-surface">
-                  <button type="button" className="grid h-full w-[6cqw] place-items-center" onClick={() => setBrush((b) => Math.max(0, b - 1))} aria-label="가늘게">
-                    <Minus className="h-[3.6cqw] w-[3.6cqw]" strokeWidth={3} />
-                  </button>
-                  <span className="grid w-[5cqw] place-items-center" aria-label={`굵기 ${brush + 1}`}>
-                    <span className="block rounded-full bg-ink" style={{ width: `${1.2 + brush * 1.2}cqw`, height: `${1.2 + brush * 1.2}cqw` }} />
-                  </span>
-                  <button type="button" className="grid h-full w-[6cqw] place-items-center" onClick={() => setBrush((b) => Math.min(BRUSHES.length - 1, b + 1))} aria-label="굵게">
-                    <Plus className="h-[3.6cqw] w-[3.6cqw]" strokeWidth={3} />
-                  </button>
-                </span>
-                <button type="button" onClick={undo} disabled={!canUndo} aria-label="되돌리기" className="grid h-full w-[9.5cqw] shrink-0 place-items-center rounded-[2.5cqw] border border-line bg-surface disabled:opacity-40">
-                  <Undo2 className="h-[4.6cqw] w-[4.6cqw]" strokeWidth={2.5} />
-                </button>
-                <button type="button" onClick={clearAll} disabled={!canUndo} aria-label="전부 지우기" className="grid h-full w-[9.5cqw] shrink-0 place-items-center rounded-[2.5cqw] border border-line bg-surface disabled:opacity-40">
-                  <Trash2 className="h-[4.6cqw] w-[4.6cqw]" strokeWidth={2.5} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => finishRef.current()}
-                  disabled={phase !== 'draw'}
-                  className="btn btn-grape ml-auto h-full min-w-0 flex-1 gap-[0.8cqw] rounded-[2.5cqw] px-[1.5cqw] text-[3.6cqw]"
-                >
-                  <Check className="h-[4.4cqw] w-[4.4cqw]" strokeWidth={3} /> 완성!
-                </button>
-              </div>
+              {/* FREE: start over? */}
+              {askNew && (
+                <BoardOverlay>
+                  <div className="panel w-full max-w-[280px] p-5 text-center animate-pop-in" role="alertdialog" aria-label="새 그림">
+                    <p className="font-display text-xl">새 그림을 시작할까요?</p>
+                    <p className="mt-1 text-xs text-ink-2">지금 그림은 지워져요. 남기고 싶으면 먼저 저장하세요.</p>
+                    <div className="mt-4 flex gap-2">
+                      <button type="button" className="btn btn-sm btn-primary flex-1" onClick={newPage}>
+                        새 그림
+                      </button>
+                      <button type="button" className="btn btn-sm flex-1" onClick={() => setAskNew(false)} autoFocus>
+                        취소
+                      </button>
+                    </div>
+                  </div>
+                </BoardOverlay>
+              )}
 
               {/* Before each drawing: whose turn, and the word */}
               {gameState === 'PLAYING' && phase === 'intro' && prompt && (
                 <BoardOverlay>
                   <div className="panel w-full max-w-[300px] p-5 text-center animate-pop-in">
                     <p className="text-xs font-bold text-ink-3">
-                      라운드 {round + 1} / {game.current.setup.rounds}
+                      {mode.label} · 라운드 {round + 1} / {game.current.setup.rounds}
                     </p>
                     <p className="mt-2 text-xs font-bold text-ink-3">제시어</p>
-                    {setup.hint && (
+                    {mode.show !== 'never' && (
                       <p className="mt-1 text-6xl leading-none">
                         <Emoji e={prompt[0]} />
                       </p>
                     )}
                     <p className="mt-1 font-display text-4xl">{prompt[1]}</p>
+                    {mode.show === 'intro' && <p className="mt-1 text-xs font-bold text-grape-ink">그리기를 시작하면 그림이 사라져요. 잘 봐 두세요!</p>}
+                    {mode.show === 'never' && <p className="mt-1 text-xs font-bold text-grape-ink">그림 없이 이름만 보고 그려요</p>}
                     <p className="mt-4 font-display text-xl">{solo ? '그릴 준비 됐나요?' : `${playerName(turn)} 차례예요!`}</p>
                     {!solo && <p className="mt-1 text-xs text-ink-2">다른 사람은 화면을 보지 마세요 🙈</p>}
                     <button type="button" className="btn btn-lg btn-grape mt-4 w-full" onClick={beginDrawing} autoFocus>
-                      <Pencil className="h-5 w-5" strokeWidth={2.5} /> 그리기 시작 ({seconds}초)
+                      <Pencil className="h-5 w-5" strokeWidth={2.5} /> 그리기 시작 ({mode.seconds}초)
                     </button>
                   </div>
                 </BoardOverlay>
@@ -740,55 +617,63 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
                 <BoardOverlay>
                   <StartCard meta={GAMES.draw} best={best} onStart={handleStartGame} onHelp={onHelp}>
                     <div className="space-y-2 text-left">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-ink-2">함께 그릴 사람</span>
-                        <span className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            className="btn btn-icon btn-sm"
-                            onClick={() => changeSetup({ ...setup, players: Math.max(1, setup.players - 1) })}
-                            disabled={setup.players <= 1}
-                            aria-label="한 명 빼기"
-                          >
-                            <Minus className="h-4 w-4" strokeWidth={3} />
-                          </button>
-                          <span className="w-12 text-center font-display text-lg tabular-nums">{setup.players}명</span>
-                          <button
-                            type="button"
-                            className="btn btn-icon btn-sm"
-                            onClick={() => changeSetup({ ...setup, players: Math.min(MAX_PLAYERS, setup.players + 1) })}
-                            disabled={setup.players >= MAX_PLAYERS}
-                            aria-label="한 명 더"
-                          >
-                            <Plus className="h-4 w-4" strokeWidth={3} />
-                          </button>
-                        </span>
+                      <div role="group" aria-label="모드" className="grid grid-cols-5 gap-1">
+                        {MODE_ORDER.map((id) => {
+                          const m = MODES[id];
+                          const on = setup.mode === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-pressed={on}
+                              onClick={() => changeSetup({ ...setup, mode: id })}
+                              className={`min-w-0 rounded-xl border border-line px-0.5 py-2 text-center transition-all ${on ? '-translate-y-0.5 bg-mango text-on-bright shadow-hard-sm' : 'bg-surface-2 hover:bg-surface-3'}`}
+                            >
+                              <span className="block truncate font-display text-[13px] leading-tight">{m.label}</span>
+                              <span className={`mt-0.5 block truncate text-[10px] font-semibold ${on ? 'text-on-bright/75' : 'text-ink-3'}`}>{m.sub}</span>
+                            </button>
+                          );
+                        })}
                       </div>
-                      <Segmented<number>
-                        ariaLabel="그리기 시간"
-                        columns={3}
-                        value={setup.seconds}
-                        onChange={(v) => changeSetup({ ...setup, seconds: v })}
-                        options={[
-                          { value: 15, label: '15초' },
-                          { value: 30, label: '30초' },
-                          { value: 60, label: '1분' },
-                        ]}
-                      />
-                      <Segmented<number>
-                        ariaLabel="라운드"
-                        columns={2}
-                        value={setup.rounds}
-                        onChange={(v) => changeSetup({ ...setup, rounds: v })}
-                        options={[
-                          { value: 3, label: '3라운드' },
-                          { value: 5, label: '5라운드' },
-                        ]}
-                      />
-                      <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-ink-2">
-                        <input type="checkbox" className="h-4 w-4 accent-grape" checked={setup.hint} onChange={(e) => changeSetup({ ...setup, hint: e.target.checked })} />
-                        정답 그림 보면서 그리기
-                      </label>
+                      <p className="text-center text-[11px] font-bold text-ink-2">{MODES[setup.mode].desc}</p>
+                      {setup.mode !== 'free' && (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-ink-2">함께 그릴 사람</span>
+                            <span className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                className="btn btn-icon btn-sm"
+                                onClick={() => changeSetup({ ...setup, players: Math.max(1, setup.players - 1) })}
+                                disabled={setup.players <= 1}
+                                aria-label="한 명 빼기"
+                              >
+                                <Minus className="h-4 w-4" strokeWidth={3} />
+                              </button>
+                              <span className="w-12 text-center font-display text-lg tabular-nums">{setup.players}명</span>
+                              <button
+                                type="button"
+                                className="btn btn-icon btn-sm"
+                                onClick={() => changeSetup({ ...setup, players: Math.min(MAX_PLAYERS, setup.players + 1) })}
+                                disabled={setup.players >= MAX_PLAYERS}
+                                aria-label="한 명 더"
+                              >
+                                <Plus className="h-4 w-4" strokeWidth={3} />
+                              </button>
+                            </span>
+                          </div>
+                          <Segmented<number>
+                            ariaLabel="라운드"
+                            columns={2}
+                            value={setup.rounds}
+                            onChange={(v) => changeSetup({ ...setup, rounds: v })}
+                            options={[
+                              { value: 3, label: '3라운드' },
+                              { value: 5, label: '5라운드' },
+                            ]}
+                          />
+                        </>
+                      )}
                     </div>
                   </StartCard>
                 </BoardOverlay>
@@ -798,53 +683,93 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
         }
         panel={
           <div className="panel space-y-3 p-4">
-            <h3 className="font-display text-lg">플레이 방법</h3>
-            <ul className="space-y-2 text-sm">
-              <li className="flex items-center gap-2.5">
-                <span className="sticker h-8 w-8 shrink-0 bg-grape-soft text-base shadow-none" aria-hidden="true">
-                  👥
-                </span>
-                <span>
-                  한 화면을 <b>돌려 가며</b> 1~6명이 차례로 그려요
-                </span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <span className="sticker h-8 w-8 shrink-0 bg-berry-soft text-base shadow-none" aria-hidden="true">
-                  🍓
-                </span>
-                <span>
-                  제시어 과일을 <b>시간 안에</b> 그려요 (채우기 · 지우개 · 되돌리기)
-                </span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <span className="sticker h-8 w-8 shrink-0 bg-mango-soft text-base shadow-none" aria-hidden="true">
-                  🔍
-                </span>
-                <span>
-                  모양 · 색 · 위치가 닮을수록 <b>싱크율</b>이 올라가요
-                </span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <span className="sticker h-8 w-8 shrink-0 bg-melon-soft text-base shadow-none" aria-hidden="true">
-                  👑
-                </span>
-                <span>
-                  라운드마다 싱크율 <b>1등이 1점</b>, 점수가 가장 많으면 우승
-                </span>
-              </li>
-            </ul>
+            <h3 className="font-display text-lg">{free && gameState !== 'IDLE' ? '자유 그리기' : '플레이 방법'}</h3>
+            {free && gameState !== 'IDLE' ? (
+              <ul className="space-y-2 text-sm">
+                <li className="flex items-center gap-2.5">
+                  <span className="sticker h-8 w-8 shrink-0 bg-grape-soft text-base shadow-none" aria-hidden="true">
+                    🎨
+                  </span>
+                  <span>
+                    붓 8가지 · 진하기 · <b>손떨림 보정</b> · 대칭 그리기
+                  </span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span className="sticker h-8 w-8 shrink-0 bg-berry-soft text-base shadow-none" aria-hidden="true">
+                    🌈
+                  </span>
+                  <span>
+                    <b>배경</b>은 색 · 그라데이션 · 무늬 · 투명, 채우기도 그라데이션으로
+                  </span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span className="sticker h-8 w-8 shrink-0 bg-mango-soft text-base shadow-none" aria-hidden="true">
+                    🔍
+                  </span>
+                  <span>
+                    두 손가락이나 마우스 휠로 <b>800%까지 확대</b>해서 꼼꼼하게
+                  </span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span className="sticker h-8 w-8 shrink-0 bg-melon-soft text-base shadow-none" aria-hidden="true">
+                    🖼️
+                  </span>
+                  <span>
+                    <b>저장</b>하면 그림 파일로 받아요. 그리던 그림은 이 기기에 남아요
+                  </span>
+                </li>
+              </ul>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                <li className="flex items-center gap-2.5">
+                  <span className="sticker h-8 w-8 shrink-0 bg-grape-soft text-base shadow-none" aria-hidden="true">
+                    👥
+                  </span>
+                  <span>
+                    한 화면을 <b>돌려 가며</b> 1~6명이 차례로 그려요
+                  </span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span className="sticker h-8 w-8 shrink-0 bg-berry-soft text-base shadow-none" aria-hidden="true">
+                    🎨
+                  </span>
+                  <span>
+                    <b>뉴비 → 전문가</b>로 갈수록 시간이 줄고 정답 그림을 덜 보여 줘요
+                  </span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span className="sticker h-8 w-8 shrink-0 bg-mango-soft text-base shadow-none" aria-hidden="true">
+                    🔍
+                  </span>
+                  <span>
+                    모양 · 색 · 위치가 닮을수록 <b>싱크율</b>이 올라가요
+                  </span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span className="sticker h-8 w-8 shrink-0 bg-melon-soft text-base shadow-none" aria-hidden="true">
+                    👑
+                  </span>
+                  <span>
+                    라운드마다 싱크율 <b>1등이 1점</b>, 점수가 가장 많으면 우승
+                  </span>
+                </li>
+              </ul>
+            )}
             <div className="flex items-center justify-between gap-2">
-              <p className="hidden text-xs text-ink-3 sm:block short:hidden">Ctrl+Z 되돌리기 · 랭킹 없는 파티 게임</p>
+              <p className="hidden text-xs text-ink-3 sm:block short:hidden">{free && gameState !== 'IDLE' ? '스페이스 + 끌기로 옮기기 · 0 맞춤' : 'Ctrl+Z 되돌리기 · 랭킹 없는 파티 게임'}</p>
               <button
                 type="button"
                 className="btn btn-sm ml-auto"
                 onClick={(e) => {
                   e.currentTarget.blur();
-                  handleStartGame();
+                  if (free) {
+                    setAskNew(false);
+                    setGameState('IDLE');
+                  } else handleStartGame();
                 }}
                 disabled={gameState === 'IDLE'}
               >
-                <RotateCcw className="h-4 w-4" strokeWidth={2.5} /> 다시 시작
+                <RotateCcw className="h-4 w-4" strokeWidth={2.5} /> {free ? '모드 바꾸기' : '다시 시작'}
               </button>
             </div>
           </div>
@@ -863,7 +788,11 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
                   ? '공동 우승!'
                   : `${playerName(final.order[0])} 우승!`
             }
-            subtitle={solo ? `그림 ${game.current.setup.rounds}장 · 평균 싱크율 ${Math.round(standings[0].total / game.current.setup.rounds)}%` : `${players}명 · ${game.current.setup.rounds}라운드`}
+            subtitle={
+              solo
+                ? `${mode.label} · 그림 ${game.current.setup.rounds}장 · 평균 싱크율 ${Math.round(standings[0].total / game.current.setup.rounds)}%`
+                : `${mode.label} · ${players}명 · ${game.current.setup.rounds}라운드`
+            }
             tone="grape"
             score={final.best}
             scoreLabel="최고 싱크율"
@@ -883,7 +812,7 @@ export const FruitDrawGame: React.FC<Props> = ({ settings, best, autoStart = fal
             }
             reward={reward}
             ranked={false}
-            shareText={`🎨 과일 그리기에서 싱크율 ${final.best}%로 그렸어요!`}
+            shareText={`🎨 과일 그리기 ${mode.label} 모드에서 싱크율 ${final.best}%로 그렸어요!`}
             shareUrl={`${window.location.origin}${window.location.pathname}`}
             onRetry={handleStartGame}
             onExit={onExit}

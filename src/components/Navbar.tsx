@@ -32,6 +32,15 @@ interface Props {
 
 const ICON = 'h-5 w-5';
 
+/** Same order as the phone bottom bar */
+const MENU = [
+  { id: 'leaderboard', label: '랭킹', Icon: Crown },
+  { id: 'shop', label: '상점', Icon: ShoppingBag },
+  { id: 'friends', label: '친구', Icon: Users },
+  { id: 'records', label: '내 기록', Icon: BarChart3 },
+  { id: 'achievements', label: '업적', Icon: Trophy },
+] as const satisfies readonly { id: NavTarget; label: string; Icon: unknown }[];
+
 export const Navbar: React.FC<Props> = ({
   screen,
   roundActive,
@@ -59,7 +68,7 @@ export const Navbar: React.FC<Props> = ({
             <span className="sticker h-10 w-10 shrink-0 -rotate-6 bg-[#ff4778] text-xl" aria-hidden="true">
               🍓
             </span>
-            <span className="nav-title truncate text-lg tracking-tight max-[380px]:hidden sm:text-xl">FRUIT ARCADE</span>
+            <span className="nav-title truncate text-lg tracking-tight max-[380px]:hidden sm:max-lg:hidden sm:text-xl">FRUIT ARCADE</span>
           </div>
         ) : (
           <div className="flex min-w-0 items-center gap-2.5">
@@ -106,34 +115,28 @@ export const Navbar: React.FC<Props> = ({
               <Shield className={ICON} strokeWidth={2.5} />
             </button>
           )}
+          {/* Wider screens: the lobby's windows as labelled text links (phones have the bottom bar) */}
           {inLobby && (
-            <>
-              <button
-                type="button"
-                className="btn btn-icon relative hidden sm:inline-flex"
-                onClick={() => onOpen('friends')}
-                aria-label={friendBadge ? `친구 (새 소식 ${friendBadge}개)` : '친구'}
-              >
-                <Users className={ICON} strokeWidth={2.5} />
-                {friendBadge > 0 && (
-                  <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full border-2 border-[var(--classic-line)] bg-[#ff4778] px-1 text-[10px] font-bold text-white">
-                    {friendBadge > 9 ? '9+' : friendBadge}
-                  </span>
-                )}
-              </button>
-              <button type="button" className="btn btn-icon hidden sm:inline-flex" onClick={() => onOpen('shop')} aria-label="상점">
-                <ShoppingBag className={ICON} strokeWidth={2.5} />
-              </button>
-              <button type="button" className="btn btn-icon hidden sm:inline-flex" onClick={() => onOpen('leaderboard')} aria-label="랭킹">
-                <Crown className={ICON} strokeWidth={2.5} />
-              </button>
-              <button type="button" className="btn btn-icon hidden sm:inline-flex" onClick={() => onOpen('records')} aria-label="내 기록">
-                <BarChart3 className={ICON} strokeWidth={2.5} />
-              </button>
-              <button type="button" className="btn btn-icon hidden sm:inline-flex" onClick={() => onOpen('achievements')} aria-label="업적">
-                <Trophy className={ICON} strokeWidth={2.5} />
-              </button>
-            </>
+            <ul className="mr-1 hidden items-center gap-0.5 sm:flex">
+              {MENU.map(({ id, label, Icon }) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(id)}
+                    aria-label={id === 'friends' && friendBadge ? `${label} (새 소식 ${friendBadge}개)` : label}
+                    className="flex h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-bold text-ink-2 transition-colors hover:bg-[rgb(0_0_0/0.06)] hover:text-ink lg:px-2.5"
+                  >
+                    <Icon className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+                    {label}
+                    {id === 'friends' && friendBadge > 0 && (
+                      <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[#ff4778] px-1 text-[10px] font-bold leading-none text-white" aria-hidden="true">
+                        {friendBadge > 9 ? '9+' : friendBadge}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
           <button
             type="button"
@@ -150,13 +153,13 @@ export const Navbar: React.FC<Props> = ({
           {!roundActive && (
             <button
               type="button"
-              className="btn btn-icon h-11 gap-2 sm:w-auto sm:px-1.5 sm:pr-3"
+              className={`btn btn-icon h-11 gap-2 ${inLobby ? 'lg:w-auto lg:px-1.5 lg:pr-3' : 'sm:w-auto sm:px-1.5 sm:pr-3'}`}
               onClick={() => onOpen('profile')}
               aria-label={player.isGuest ? '로그인' : `내 프로필 (Lv.${level.level})`}
             >
               {/* xs keeps a framed avatar inside the same square as the other icon buttons */}
               <Avatar player={player} size="xs" />
-              <span className="hidden text-sm sm:inline">{player.isGuest ? '로그인' : levelLabel(level.level)}</span>
+              <span className={`hidden text-sm ${inLobby ? 'lg:inline' : 'sm:inline'}`}>{player.isGuest ? '로그인' : levelLabel(level.level)}</span>
             </button>
           )}
         </nav>
